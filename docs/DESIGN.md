@@ -192,7 +192,6 @@ For primary `P` and backup `B`:
         option recovery_interval <check interval>
         option down <failure threshold>
         option up <recovery threshold>
-        list   flush_conntrack 'ifdown' 'disconnected' 'ifup' 'connected'
 
     config member 'wansentry_primary'   interface P, metric 1, weight 1
     config member 'wansentry_backup'    interface B, metric 2, weight 1
@@ -509,11 +508,14 @@ untouched. VPN failover is IPv4 only.
 Routing changes on failover but conntrack entries stay pinned to the dead
 gateway, and per RFC 5461 TCP treats the resulting ICMP unreachables as a soft
 error, so clients retransmit into a dead path for minutes instead of
-reconnecting. wansentry writes all four `flush_conntrack` actions by default.
+reconnecting. Until 1.2.3 wansentry wrote all four of mwan3's `flush_conntrack`
+actions. Since 1.2.4 `hotplug.d/iface/17-wansentry-flush` clears the table
+instead, and only when traffic has moved from one uplink to a different one. A
+lossy sole uplink that mwan3 calls down for a few seconds cuts nothing.
 
 Two caveats, both surfaced in the UI:
 
-- mwan3's flush is **global** (`echo f > /proc/net/nf_conntrack`), so
+- The flush is **global** (`echo f > /proc/net/nf_conntrack`), so
   connections on the healthy uplink are dropped too.
 - With fw4 flow offloading enabled, established flows take a kernel fast path
   that bypasses netfilter and can survive the flush entirely. The published fix
@@ -887,10 +889,10 @@ itself costs, which is identical under either setting.
 the first.
 
 **A residual on link restore is not this setting.** A client may still lose a
-few seconds when the primary's link returns. That is `flush_conntrack` firing on
-the `ifup` event and clearing the table globally; mwan3's flush is not
-per-uplink, so connections on the healthy backup are dropped too. The settings
-screen already names that as the price of flushing at all.
+few seconds when traffic returns to the primary. That is
+`17-wansentry-flush` clearing the table on the move, so connections on the
+healthy backup are dropped too. The settings screen already names that as the
+price of flushing at all.
 
 **Why this was not found sooner.** Every failover test anyone runs, including
 the live one on the reference router, pulls a cable. That exercises only the

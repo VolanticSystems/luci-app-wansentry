@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 VolanticSystems
+#
+# Up to 1.2.3 the generated mwan3 interfaces carried `flush_conntrack`, which
+# clears every connection on every up/down event. hotplug.d/iface/17-wansentry-flush
+# replaced it. Remove the option from the interfaces wansentry owns, and only
+# from those. mwan3 reads its config on each event, so no restart is needed.
+
+changed=
+for i in $(uci -q show mwan3 | sed -n "s/^mwan3\.\([^.]*\)\.wansentry='1'$/\1/p"); do
+	[ "$(uci -q get "mwan3.$i")" = interface ] || continue
+	uci -q get "mwan3.$i.flush_conntrack" >/dev/null || continue
+	uci -q delete "mwan3.$i.flush_conntrack" && changed=1
+done
+[ -n "$changed" ] && uci commit mwan3
+exit 0

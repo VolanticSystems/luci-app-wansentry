@@ -311,6 +311,11 @@ With notifications on:
   mwan3's own verdicts, so its thresholds already filter a flapping link. A
   "back up" is sent only after a "down" was, so restarting mwan3 (a Save &
   Apply, say) sends nothing;
+- one email when an uplink turns flaky: five failed checks within five minutes,
+  even though mwan3 still calls it online, because one good check resets its
+  counter. Another when it has been steady for 15 minutes;
+- both kinds say what to do, from what still works: check the modem, restart the
+  modem, or wait for the provider;
 - one email at boot instead of one per path coming up;
 - optionally, off by default, a daily report of every path at an hour you
   choose. A backup that died weeks ago and has never been needed since shows
@@ -318,6 +323,14 @@ With notifications on:
   is itself the alarm that the mail path is broken. A path that is not
   connected at all, such as a USB phone unplugged because it is being used as
   a phone, is listed but not counted as down.
+
+If the ordinary way out fails, the email is sent through any tunnel that is up.
+If that fails too it is kept in `/etc/wansentry/queue`, survives a reboot, and is
+retried every minute for up to three days.
+
+To save evidence while a line is failing, put an executable in
+`/etc/wansentry.trouble.d/`; it runs once each time an uplink turns flaky or goes
+down (see the README there).
 
 Sent with `msmtp` (a dependency), with a 30 s network timeout, and never in a
 way that can hold up the failover it reports (see DESIGN.md section 17). The

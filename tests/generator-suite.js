@@ -236,6 +236,14 @@ chk('and none of it as foreign', 0, back.foreign.length);
 // kernel routing table when both uplinks are down instead of being
 // blackholed, and mwan3_armed() on the router depends on the policy still
 // being installed in that state during a dual outage.
+// mwan3's flush_conntrack clears every connection on every up/down event, even
+// with no other uplink to move to (GL-MT6000 2026-12-27: a 21 s blip on the
+// only uplink cut everything twice). 17-wansentry-flush does it on a real move.
+//
+// SABOTAGE: write o.flush_conntrack back into trackOptions(). This goes red.
+chk('uplinks carry no mwan3 flush_conntrack, even with the setting on', [],
+    want.filter((x) => x.options.flush_conntrack).map((x) => x.name));
+
 const policy = want.find((x) => x.name === g.POLICY);
 chk('the policy sets last_resort=default', 'default', policy.options.last_resort);
 

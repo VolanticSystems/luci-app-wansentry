@@ -1,0 +1,91 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 VolanticSystems
+#
+# Notices a line that is FLAKY rather than down, and retries unsent mail.
+#
+# mwan3 declares an uplink down after N failed checks IN A ROW: one good check
+# puts its counter back to full. A line losing a third of its packets therefore
+# stays "online" almost for ever. Seen on the GL-MT6000 2026-12-27: 18 minutes
+# of trouble before mwan3 reacted, and no word to anyone.
+#
+# This reads the counters mwan3track already keeps, so it sends no probes of its
+# own. A check counts as bad when every track host failed. BAD of them within
+# WINDOW seconds is "unstable": one mail, and every executable in
+# /etc/wansentry.trouble.d/ runs once. QUIET seconds without a bad check ends it.
+#
+# Started by procd (/etc/init.d/wansentry) only while notifications are on.
+
+T=${MWAN3TRACK_STATUS_DIR:-/var/run/mwan3track}
+N=${WANSENTRY_NOTIFY:-/usr/libexec/wansentry/notify}
+HOOKS=${WANSENTRY_TROUBLE_DIR:-/etc/wansentry.trouble.d}
+Q=${WANSENTRY_QUEUE:-/etc/wansentry/queue}
+BAD=${WANSENTRY_BAD:-5}
+WINDOW=${WANSENTRY_WINDOW:-300}
+QUIET=${WANSENTRY_QUIET:-900}
+TICK=${WANSENTRY_TICK:-2}
+
+rd() { eval "$1="; [ -r "$2" ] && read -r "$1" < "$2"; }
+now() { local u; read -r u _ < /proc/uptime; NOW=${u%%.*}; }
+
+trouble() { # interface reason
+	local h
+	for h in "$HOOKS"/*; do
+		[ -f "$h" ] && [ -x "$h" ] || continue
+		WANSENTRY_INTERFACE="$1" WANSENTRY_REASON="$2" "$h" </dev/null >/dev/null 2>&1 &
+	done
+}
+
+IFS_W=
+for i in $(uci -q show mwan3 | sed -n "s/^mwan3\.\([^.]*\)\.wansentry='1'$/\1/p"); do
+	[ "$(uci -q get "mwan3.$i")" = interface ] || continue
+	[ "$(uci -q get "mwan3.$i.wansentry_vpn")" = 1 ] && continue
+	IFS_W="$IFS_W $i"
+	d=$(uci -q get "mwan3.$i.down"); u=$(uci -q get "mwan3.$i.up")
+	eval "max_$i=$((${d:-5} + ${u:-5})) turn_$i= hits_$i= flag_$i=0 last_$i=0 off_$i=0"
+done
+
+now; nextq=$((NOW + 60))
+while :; do
+	now
+	for i in $IFS_W; do
+		rd turn "$T/$i/TURN"; rd score "$T/$i/SCORE"; rd st "$T/$i/STATUS"
+		eval "max=\$max_$i was=\$turn_$i hits=\$hits_$i flag=\$flag_$i last=\$last_$i off=\$off_$i"
+
+		if [ "$st" = offline ]; then
+			[ "$off" = 0 ] && [ -n "$was" ] && trouble "$i" down
+			off=1
+		elif [ "$st" = online ]; then
+			off=0
+		fi
+
+		if [ -n "$turn" ] && [ "$turn" != "$was" ]; then
+			# the first reading only sets the baseline
+			if [ -n "$was" ] && [ "${score:-$max}" -lt "$max" ] && { [ "$st" = online ] || [ "$st" = disconnecting ]; }; then
+				hits="$hits $NOW"; last=$NOW
+			fi
+			was=$turn
+		fi
+
+		keep=; n=0
+		for h in $hits; do [ $((NOW - h)) -lt "$WINDOW" ] && { keep="$keep $h"; n=$((n + 1)); }; done
+		hits=$keep
+		if [ "$flag" = 0 ] && [ "$n" -ge "$BAD" ]; then
+			flag=1
+			logger -t wansentry -p daemon.warn "$i is unstable: $n failed checks in $((WINDOW / 60)) minutes"
+			"$N" unstable "$i" </dev/null >/dev/null 2>&1 &
+			trouble "$i" unstable
+		elif [ "$flag" = 1 ] && [ $((NOW - last)) -ge "$QUIET" ] && [ "$st" = online ]; then
+			flag=0
+			logger -t wansentry "$i is steady again"
+			"$N" steady "$i" </dev/null >/dev/null 2>&1 &
+		fi
+		eval "turn_$i=\$was hits_$i=\$hits flag_$i=$flag last_$i=$last off_$i=$off"
+	done
+
+	if [ "$NOW" -ge "$nextq" ]; then
+		nextq=$((NOW + 60))
+		for q in "$Q"/*.eml "$Q"/*.new; do [ -e "$q" ] || continue; "$N" retry </dev/null >/dev/null 2>&1 & break; done
+	fi
+	sleep "$TICK"
+done

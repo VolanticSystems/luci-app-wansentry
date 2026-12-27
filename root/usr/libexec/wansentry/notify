@@ -5,6 +5,8 @@
 # wansentry email notifications.
 #
 #   notify event <INTERFACE> <ACTION>   an uplink or tunnel went down / came back
+#   notify unstable|steady <INTERFACE>      a flaky uplink (from linewatch)
+#   notify retry                            send what could not be sent earlier
 #   notify daily                        the once-a-day report of every path
 #   notify test                         a test message, from the settings screen
 #
@@ -39,6 +41,8 @@ config_get auth     notify auth
 host=$(uci -q get system.@system[0].hostname)
 [ -n "$host" ] || host=OpenWrt
 
+QUEUE=${WANSENTRY_QUEUE:-/etc/wansentry/queue}
+
 # ------------------------------------------------------------------ status
 
 # One line per interface wansentry manages: WAN uplinks and VPN tunnels alike.
@@ -60,6 +64,27 @@ paths() {
 active() {
 	mwan3 status 2>/dev/null | sed -n '/Current ipv4 policies/,/^$/p' |
 		sed -n "/^$1:/,/^[^ ]/{s/^ \([a-zA-Z0-9_]*\) (100%)/\1/p;s/^ \(unreachable\|default\|blackhole\)$/\1/p}" | head -1
+}
+
+# What to do about a bad uplink, from what still works. A lossy modem and a
+# broken router look the same from an armchair; restarting the wrong one costs
+# ten minutes and the logs (2026-12-27).
+diagnose() {
+	local dev gw tun
+	dev=$(ifstatus "$1" 2>/dev/null | jsonfilter -e '@.l3_device')
+	gw=$(ip -4 route show default dev "${dev:-none}" 2>/dev/null | sed -n 's/.* via \([0-9.]*\).*/\1/p' | head -1)
+	[ -n "$gw" ] || return 0
+	if ! ping -c 3 -W 2 -I "$dev" "$gw" >/dev/null 2>&1; then
+		echo "The modem at $gw does not answer. Check its power and cable, then restart it."
+		return 0
+	fi
+	[ "$1" = "$(uci -q get wansentry.main.primary)" ] &&
+		tun=$(paths | awk '$2 == "tunnel" && $3 == "online" {print $1; exit}')
+	if [ -n "$tun" ]; then
+		echo "The modem at $gw answers and tunnel $tun still works, but other traffic is failing. That points at the modem or the provider. Restart the MODEM; restarting this router is unlikely to help."
+	else
+		echo "The modem at $gw answers, but the internet beyond it does not. That points at the modem or the provider. If it lasts, restart the MODEM first."
+	fi
 }
 
 summary() {
@@ -106,7 +131,7 @@ state_badge() {
 }
 
 html() {
-	# $1 headline, $2 tone (down|up|info)
+	# $1 headline, $2 tone (down|up|info), $3 advice (may be empty)
 	local lead tone colour w v i kind st extra
 	lead=$(printf '%s' "$1" | esc); tone="$2"
 	case "$tone" in
@@ -123,6 +148,8 @@ html() {
 		"$(printf '%s' "$host" | esc)"
 	printf '<tr><td style="padding:20px 20px 4px;font-size:22px;font-weight:bold;color:%s;border-left:6px solid %s">%s</td></tr>' "$colour" "$colour" "$lead"
 	printf '<tr><td style="padding:4px 20px 12px;font-size:13px;color:#808080">%s</td></tr>' "$(date '+%Y-%m-%d %H:%M:%S')"
+
+	[ -n "$3" ] && printf '<tr><td style="padding:4px 20px 12px;font-size:16px"><b>What to do:</b> %s</td></tr>' "$(printf '%s' "$3" | esc)"
 
 	printf '<tr><td style="padding:4px 20px 12px;font-size:15px">'
 	[ -n "$w" ] && printf '<div style="margin:4px 0">Internet traffic is using <b>%s</b></div>' "$w"
@@ -151,15 +178,9 @@ html() {
 
 # ------------------------------------------------------------------- send
 
-send() {
-	# $1 subject, $2 headline, $3 tone (down|up|info)
-	local subject="$1" lead="$2" tone="$3" rc conf err boundary
-	if [ -z "$to" ] || [ -z "$server" ]; then
-		log warn "not sent, no recipient or SMTP server configured: $subject"
-		return 1
-	fi
-	command -v msmtp >/dev/null 2>&1 || { log warn "not sent, msmtp is not installed: $subject"; return 1; }
-
+# One attempt with one finished message. $1 message file, $2 tunnel or empty.
+attempt() {
+	local msg="$1" via="$2" conf err rc
 	conf=$(mktemp /var/run/wansentry-msmtp.XXXXXX) || return 1
 	# One error file PER SEND. It used to be a fixed path, and a mwan3 restart
 	# fires several events at once: four messages reached the mail server on
@@ -173,7 +194,7 @@ send() {
 		echo "from ${from:-$to}"
 		# Without a timeout msmtp waits for ever on a session whose reply
 		# never comes, which is what a failover does to it: the uplink dies,
-		# or mwan3 flushes conntrack, mid-conversation. Measured 2026-10-10:
+		# or conntrack is cleared, mid-conversation. Measured 2026-10-10:
 		# three senders still waiting after ten minutes.
 		echo "timeout 30"
 		if [ "$tls" = 1 ]; then
@@ -191,27 +212,99 @@ send() {
 			echo "auth off"
 		fi
 	} > "$conf"
+	if [ -n "$via" ]; then
+		mwan3 use "$via" msmtp -C "$conf" -t < "$msg" >"$err" 2>&1
+	else
+		msmtp -C "$conf" -t < "$msg" >"$err" 2>&1
+	fi
+	rc=$?
+	[ "$rc" -eq 0 ] || why="exit $rc: $(grep -v '^Running ' "$err" | head -c 200)"
+	rm -f "$conf" "$err"
+	return "$rc"
+}
 
+# The ordinary way first, then through each tunnel that is up: when the uplink
+# is what broke, the message about it cannot leave by the uplink.
+deliver() {
+	local msg="$1" t
+	how=directly; attempt "$msg" "" && return 0
+	for t in $(paths | awk '$2 == "tunnel" && $3 == "online" {print $1}'); do
+		how="through $t"; attempt "$msg" "$t" && return 0
+	done
+	return 1
+}
+
+send() {
+	# $1 subject, $2 headline, $3 tone (down|up|info), $4 advice (optional)
+	local subject="$1" lead="$2" tone="$3" advice="$4" msg boundary how why
+	if [ -z "$to" ] || [ -z "$server" ]; then
+		log warn "not sent, no recipient or SMTP server configured: $subject"
+		return 1
+	fi
+	command -v msmtp >/dev/null 2>&1 || { log warn "not sent, msmtp is not installed: $subject"; return 1; }
+
+	# Saved BEFORE it is sent, where a reboot cannot lose it: rebooting is what
+	# people do when the internet is broken, and a send on a dead line takes a
+	# minute or more to fail. `.new` = a sender (its pid is in the name) is busy
+	# with it; `.eml` = waiting for retry.
+	msg="$QUEUE/$(date +%s).$$.new"
+	{ [ "$5" != noqueue ] && mkdir -p "$QUEUE" && : > "$msg"; } 2>/dev/null ||
+		msg=$(mktemp /var/run/wansentry-mail.XXXXXX) || return 1
 	# multipart/alternative: the plain text first for clients that show
-	# only that, the HTML second for the ones that render it.
+	# only that, the HTML second for the ones that render it. Date is written
+	# now, so a message sent late still shows when it happened.
 	boundary="wansentry-$(head -c 8 /dev/urandom | hexdump -v -e '1/1 "%02x"')"
 	{
-		printf 'To: %s\nFrom: %s\nSubject: [%s] %s\n' "$to" "${from:-$to}" "$host" "$subject"
+		printf 'To: %s\nFrom: %s\nSubject: [%s] %s\nDate: %s\n' "$to" "${from:-$to}" "$host" "$subject" "$(date -R)"
 		printf 'MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary="%s"\n\n' "$boundary"
-		printf -- '--%s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\n%s\n\n' "$boundary" "$lead" "$(summary)"
+		printf -- '--%s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\n' "$boundary" "$lead"
+		[ -n "$advice" ] && printf 'What to do: %s\n\n' "$advice"
+		printf '%s\n\n' "$(summary)"
 		printf -- '--%s\nContent-Type: text/html; charset=UTF-8\n\n' "$boundary"
-		html "$lead" "$tone"
+		html "$lead" "$tone" "$advice"
 		printf -- '\n--%s--\n' "$boundary"
-	} | msmtp -C "$conf" -t >"$err" 2>&1
-	rc=$?
-	rm -f "$conf"
-	if [ "$rc" -eq 0 ]; then
-		log notice "sent: $subject"
-	else
-		log err "FAILED (msmtp exit $rc): $subject: $(head -c 200 "$err")"
+	} > "$msg"
+
+	if deliver "$msg"; then
+		log notice "sent $how: $subject"
+		rm -f "$msg"
+		return 0
 	fi
-	rm -f "$err"
-	return "$rc"
+	case "$msg" in
+		*.new)
+			mv "$msg" "${msg%.new}.eml"
+			log err "FAILED (msmtp $why), will retry: $subject"
+			ls "$QUEUE"/*.eml 2>/dev/null | sort -r | tail -n +21 | xargs -r rm -f
+			;;
+		*)
+			log err "FAILED (msmtp $why): $subject"
+			rm -f "$msg"
+			;;
+	esac
+	return 1
+}
+
+retry() {
+	local f p how why subject
+	exec 7>/var/run/wansentry-retry.lock
+	flock -n 7 || return 0
+	# a sender that was killed, or a reboot, leaves its message behind
+	for f in "$QUEUE"/*.new; do
+		[ -e "$f" ] || break
+		p=${f%.new}; p=${p##*.}
+		grep -q wansentry/notify "/proc/$p/cmdline" 2>/dev/null || mv "$f" "${f%.new}.eml"
+	done
+	for f in "$QUEUE"/*.eml; do
+		[ -e "$f" ] || return 0
+		subject=$(sed -n 's/^Subject: //p' "$f" | head -1)
+		if [ -n "$(find "$f" -mtime +2 2>/dev/null)" ]; then
+			log err "gave up after 3 days: $subject"; rm -f "$f"; continue
+		fi
+		# the first that fails ends the round: the rest would fail as well
+		deliver "$f" 7>&- || return 1
+		log notice "sent late, $how: $subject"
+		rm -f "$f"
+	done
 }
 
 # ----------------------------------------------------------------- actions
@@ -220,7 +313,7 @@ case "$1" in
 	test)
 		# Sent even with notifications switched off: the point of the button
 		# is to prove the mail path before relying on it.
-		send "test message" "Test message: email from this router works" info
+		send "test message" "Test message: email from this router works" info "" noqueue
 		exit $?
 		;;
 esac
@@ -228,6 +321,13 @@ esac
 [ "$enabled" = 1 ] || exit 0
 
 case "$1" in
+	retry) retry ;;
+	unstable)
+		send "uplink $2 is UNSTABLE" "The uplink $2 is losing traffic but is not fully down" down "$(diagnose "$2")"
+		;;
+	steady)
+		send "uplink $2 is steady again" "The uplink $2 has been working normally for 15 minutes" up
+		;;
 	event)
 		iface="$2"; action="$3"
 		case "$action" in
@@ -263,7 +363,13 @@ case "$1" in
 			touch "$mark"
 		fi
 
-		send "$kind $iface $what" "The $kind $iface $what" "$tone"
+		advice=
+		if [ "$kind$action" = uplinkdisconnected ]; then
+			# long enough for mwan3 to notice whether the tunnels died with it
+			sleep "${WANSENTRY_SETTLE:-20}"
+			advice=$(diagnose "$iface")
+		fi
+		send "$kind $iface $what" "The $kind $iface $what" "$tone" "$advice"
 		;;
 	daily)
 		# A path mwan3 reports "disabled" has no interface at all: a USB phone

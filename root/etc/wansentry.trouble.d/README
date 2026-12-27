@@ -1,0 +1,4 @@
+Executables here run once each time an uplink becomes unstable or goes down,
+for example to save a snapshot of the router's state for later diagnosis.
+Environment: WANSENTRY_INTERFACE, and WANSENTRY_REASON (unstable or down).
+They run only while email notifications are switched on. Empty by default.

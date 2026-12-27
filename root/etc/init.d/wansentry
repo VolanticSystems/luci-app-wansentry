@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 VolanticSystems
 #
-# wansentry is a configuration generator, not a daemon. This init script exists
-# only to reconcile the mwan3 SERVICE state (enabled/running) to the committed
+# wansentry is a configuration generator. This init script exists mainly to
+# reconcile the mwan3 SERVICE state (enabled/running) to the committed
 # /etc/config/wansentry, and it is the reason the UI never touches init scripts
 # from the browser.
 #
@@ -287,12 +287,29 @@ start_service() {
 	reconcile
 	reconcile_vpn_routes
 	reconcile_cron
+
+	# Let 17-wansentry-flush know which uplink carries traffic now. It learns
+	# that from up/down events, and on an install or upgrade there was none, so
+	# the first switch after it would clear nothing (found in rehearsal,
+	# 2026-12-28). Harmless when nothing is up yet: it then records nothing.
+	[ -n "$(uci -q get wansentry.main.primary)" ] && [ ! -e /var/run/wansentry-uplink.ipv4 ] &&
+		ACTION=connected INTERFACE="$(uci -q get wansentry.main.primary)" \
+			sh /etc/hotplug.d/iface/17-wansentry-flush
+
+	# The one process this package keeps running, and only while email is on:
+	# it reads mwan3's own counters to notice a line that is flaky, not down.
+	[ "$(uci -q get wansentry.notify.enabled)" = 1 ] || return 0
+	[ "$(uci -q get wansentry.main.enabled)" = 1 ] || return 0
+	procd_open_instance linewatch
+	procd_set_param command /usr/libexec/wansentry/linewatch
+	# It reads the interface list once, so a change to either file restarts it.
+	procd_set_param file /etc/config/wansentry /etc/config/mwan3
+	procd_set_param respawn 3600 30 5
+	procd_close_instance
 }
 
 reload_service() {
-	reconcile
-	reconcile_vpn_routes
-	reconcile_cron
+	start "$@"
 }
 
 service_triggers() {

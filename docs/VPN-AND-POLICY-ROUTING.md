@@ -482,8 +482,8 @@ place. That sequence is what produced the measurements in 8.3.
 ### 8.5 A residual you will see either way
 
 On link restore a LAN client may lose a few seconds even when routing is
-correct. That is `flush_conntrack` firing on the `ifup` event and clearing the
-table globally, not a routing fault. mwan3's flush is not per-uplink, so
+correct. That is wansentry clearing the connection table as traffic moves back,
+not a routing fault. The flush is not per-uplink, so
 connections on the healthy backup are dropped too. The settings screen names
 this as the price of flushing at all; turn `flush_conntrack` off if you would
 rather keep stale entries than pay it.

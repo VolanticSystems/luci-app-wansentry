@@ -695,9 +695,8 @@ function trackOptions(s, family) {
 		 * mwan3 restart, the client stayed reachable throughout apart from the
 		 * one second the restart itself costs, which is identical either way.
 		 *
-		 * A residual blip on link restore remains and is NOT this setting: it is
-		 * `flush_conntrack ifup` clearing the table globally, which the settings
-		 * screen already names as the cost of flushing at all. */
+		 * Moving back to the primary still clears open connections once: that
+		 * is 17-wansentry-flush, and the settings screen names the cost. */
 		initial_state:     'offline',
 		track_method:      'ping',
 		/* THE PROBE MUST BE IN THE FAMILY IT IS PROBING. mwan3 pings the
@@ -729,11 +728,10 @@ function trackOptions(s, family) {
 
 	o[OWNER_OPT] = '1';
 
-	/* mwan3's flush_conntrack is a list of hotplug actions, not a boolean.
-	 * All four are needed for symmetric behaviour: ifdown/disconnected covers
-	 * the failover, ifup/connected covers the failback. */
-	if (s.flush)
-		o.flush_conntrack = [ 'ifdown', 'disconnected', 'ifup', 'connected' ];
+	/* No mwan3 flush_conntrack here, on purpose. It clears every connection
+	 * on every up/down event, even when there is no other uplink to move to.
+	 * hotplug.d/iface/17-wansentry-flush does it instead, when traffic really
+	 * moves from one uplink to another, and reads the setting itself. */
 
 	return o;
 }

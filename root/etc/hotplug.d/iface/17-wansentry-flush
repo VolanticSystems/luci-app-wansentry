@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 VolanticSystems
+#
+# WAN failover: forget old connections, but only when traffic really MOVED from
+# one uplink to another.
+#
+# This used to be mwan3's own `flush_conntrack`, set for ifdown, disconnected,
+# ifup and connected. That clears the whole table on every one of those events,
+# whether or not there was anywhere to move to. Seen on the GL-MT6000
+# 2026-12-27: the only connected uplink was lossy, mwan3 called it down for 21
+# seconds, and every open connection on the router was cut twice (once going
+# down, once coming back) for no gain, because the traffic had never moved.
+#
+# So: remember the last uplink that carried traffic. Clear the table when a
+# DIFFERENT uplink takes over. "None" is not an uplink: wan -> none -> wan
+# clears nothing, wan -> none -> backup clears once.
+#
+# Numbered 17 so it runs after 15-mwan3 has rebuilt the policies it reads.
+
+case "$ACTION" in ifup|ifdown|connected|disconnected) ;; *) exit 0 ;; esac
+[ "$MWAN3_SHUTDOWN" = 1 ] && exit 0
+[ -n "$INTERFACE" ] || exit 0
+[ "$(uci -q get "mwan3.$INTERFACE.wansentry")" = 1 ] || exit 0
+[ "$(uci -q get "mwan3.$INTERFACE.wansentry_vpn")" = 1 ] && exit 0
+[ "$(uci -q get wansentry.main.flush_conntrack || echo 1)" = 1 ] || exit 0
+
+# `policies`, not `status`: the same lines, without the slow rest. The sooner
+# this runs after the move, the fewer new connections it takes with it.
+status=$(mwan3 policies 2>/dev/null)
+moved=
+for fam in ipv4 ipv6; do
+	now=$(printf '%s\n' "$status" | sed -n "/Current $fam policies/,/^\$/p" |
+		sed -n '/^wansentry_fail:/,/^[^ ]/{s/^ \([a-zA-Z0-9_]*\) (100%)/\1/p}' | head -1)
+	[ -n "$now" ] || continue
+	state="/var/run/wansentry-uplink.$fam"
+	old=$(cat "$state" 2>/dev/null)
+	[ "$now" = "$old" ] && continue
+	echo "$now" > "$state"
+	[ -n "$old" ] && moved="$moved $fam:$old->$now"
+done
+[ -n "$moved" ] || exit 0
+
+echo f > /proc/net/nf_conntrack 2>/dev/null
+logger -t wansentry "traffic moved to another uplink ($moved ), old connections cleared"
+exit 0
