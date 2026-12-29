@@ -76,9 +76,9 @@ produces it.
 **Then run the suites.** The JavaScript one needs only Node and runs anywhere;
 the two shell suites need a sandbox router and must be run one at a time.
 
-    node tests/generator-suite.js     # 80 checks, no router needed
-    sh   tests/hardware-suite.sh      # 37 checks: gate, arming, restart, security, pbr, hooks
-    sh   tests/ownership-suite.sh     # 29 checks: the ownership rule specifically
+    node tests/generator-suite.js     # no router needed
+    sh   tests/hardware-suite.sh      # gate, arming, restart, security, pbr, hooks
+    sh   tests/ownership-suite.sh     # the ownership rule specifically
 
 `hardware-suite.sh` takes a group name to run one part:
 `ownership`, `arming`, `security`, `pbr`, `hooks`, or `all` (the default).
@@ -204,14 +204,12 @@ Keep the `%s` and `%d` specifiers and their order intact.
 
 ## Where help is most useful
 
-**A live failover under load.** Everything else about this package has been
-verified on hardware: config generation, idempotent rewrite, the ownership
-refusal, rollback, and service reconciliation. The one thing that has not been
-tested is the event the package exists to handle, because the development
-bench had only one real uplink. If you run wansentry with two genuinely live
-uplinks and pull the primary while traffic is flowing, a report of what
-happened is the single most valuable contribution available right now,
-patch or no patch.
+**A failover on a live IPv6 line.** IPv4 failover has been verified under load.
+IPv6 is generated together with IPv4 and what is written is tested, but there was
+no IPv6 line in development to carry a real failover. If you run wansentry on a
+dual-stack connection with two live uplinks and pull the primary while traffic is
+flowing, a report of what happened to IPv6 is the most valuable contribution
+available, patch or no patch.
 
 Worth including: whether the switchover happened, roughly how long it took,
 whether existing connections recovered or hung, and whether conntrack

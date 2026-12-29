@@ -461,12 +461,12 @@ const PBR_ON = "pbr.config=pbr\npbr.config.enabled='1'\n";
 // once.
 const PBR_REAL = PBR_ON +
 	"pbr.p0=policy\npbr.p0.name='Local_Exception'\n" +
-	"pbr.p0.src_addr='192.168.72.128/25'\npbr.p0.dest_addr='192.168.178.0/24'\n" +
+	"pbr.p0.src_addr='192.168.1.128/25'\npbr.p0.dest_addr='192.168.100.0/24'\n" +
 	"pbr.p0.interface='wan'\n" +
 	"pbr.p1=policy\npbr.p1.name='To_Tunnel'\n" +
-	"pbr.p1.src_addr='192.168.72.128/25'\npbr.p1.interface='vpnusa'\n" +
+	"pbr.p1.src_addr='192.168.1.128/25'\npbr.p1.interface='vpnusa'\n" +
 	"pbr.p2=policy\npbr.p2.name='Proxy_Egress'\n" +
-	"pbr.p2.src_addr='192.168.72.6'\npbr.p2.interface='vpnusa'\n" +
+	"pbr.p2.src_addr='192.168.1.6'\npbr.p2.interface='vpnusa'\n" +
 	"pbr.p2.chain='output'\n";
 
 const mkSettings = (gen) => gen.normalize({
@@ -544,7 +544,7 @@ const mkSettings = (gen) => gen.normalize({
 	// Both of the reference policies that name a source must be represented.
 	const srcs = rules.map((r) => r.options.src_ip).sort();
 	chk('the source ranges pbr claims are the ones excluded',
-	    ['192.168.72.128/25', '192.168.72.128/25', '192.168.72.6'], srcs);
+	    ['192.168.1.128/25', '192.168.1.128/25', '192.168.1.6'], srcs);
 
 	// The dest-bearing policy must keep its destination, or the exclusion is
 	// broader than the policy it protects and would stand mwan3 down for
@@ -552,7 +552,7 @@ const mkSettings = (gen) => gen.normalize({
 	//
 	// SABOTAGE: stop copying dest_addr in pbrClaims().
 	chk('a policy with a destination keeps it', 1,
-	    rules.filter((r) => r.options.dest_ip === '192.168.178.0/24').length);
+	    rules.filter((r) => r.options.dest_ip === '192.168.100.0/24').length);
 }
 
 // ORDER IS LOAD-BEARING. mwan3 evaluates rules in file order and stops at the
@@ -644,12 +644,12 @@ const mkSettings = (gen) => gen.normalize({
 {
 	const REVERSED = PBR_ON +
 		"pbr.p2=policy\npbr.p2.name='Proxy_Egress'\n" +
-		"pbr.p2.src_addr='192.168.72.6'\npbr.p2.interface='vpnusa'\n" +
+		"pbr.p2.src_addr='192.168.1.6'\npbr.p2.interface='vpnusa'\n" +
 		"pbr.p2.chain='output'\n" +
 		"pbr.p1=policy\npbr.p1.name='To_Tunnel'\n" +
-		"pbr.p1.src_addr='192.168.72.128/25'\npbr.p1.interface='vpnusa'\n" +
+		"pbr.p1.src_addr='192.168.1.128/25'\npbr.p1.interface='vpnusa'\n" +
 		"pbr.p0=policy\npbr.p0.name='Local_Exception'\n" +
-		"pbr.p0.src_addr='192.168.72.128/25'\npbr.p0.dest_addr='192.168.178.0/24'\n" +
+		"pbr.p0.src_addr='192.168.1.128/25'\npbr.p0.dest_addr='192.168.100.0/24'\n" +
 		"pbr.p0.interface='wan'\n";
 
 	const opts = (t) => genPbr(t).pbrRules().map(function(r) {
@@ -659,7 +659,7 @@ const mkSettings = (gen) => gen.normalize({
 	});
 
 	chk('rules follow pbr\'s own policy order',
-	    [ '192.168.72.128/25|192.168.178.0/24|', '192.168.72.128/25||', '192.168.72.6||' ],
+	    [ '192.168.1.128/25|192.168.100.0/24|', '192.168.1.128/25||', '192.168.1.6||' ],
 	    opts(PBR_REAL));
 	chk('and reversing pbr\'s order reverses them, as it would reverse pbr itself',
 	    opts(PBR_REAL).slice().reverse(), opts(REVERSED));
@@ -762,8 +762,8 @@ const vpnSettings = (gen, extra) => gen.normalize(Object.assign({
 	const rules = want.filter((d) => d.type === 'rule');
 	const verdict = rules.map((r) => (r.options.dest_ip || r.options.src_ip) + '>' + r.options.use_policy);
 	chk('rules: DMZ exclusion, then tunnel traffic to the VPN policy, then the WAN catch-all',
-	    [ '192.168.178.0/24>default', '192.168.72.128/25>wansentry_vpn',
-	      '192.168.72.6>wansentry_vpn', '0.0.0.0/0>wansentry_fail' ],
+	    [ '192.168.100.0/24>default', '192.168.1.128/25>wansentry_vpn',
+	      '192.168.1.6>wansentry_vpn', '0.0.0.0/0>wansentry_fail' ],
 	    verdict);
 
 	chk('tunnel rules are not sticky, so a recovered primary is used at once',
@@ -955,9 +955,9 @@ const RESTRICTED = [
 	                  ubus: { proto: 'dhcp',      device: 'eth1' } }),
 	iface('wan6',   { up: false, ubus: { proto: 'dhcpv6',    device: 'eth1' } }),
 	iface('wanb',   { up: false, ubus: { proto: 'dhcp',      device: 'eth2' } }),
-	iface('vpnusa', { up: true,  gw: '10.38.0.1',
+	iface('vpnusa', { up: true,  gw: '10.8.0.1',
 	                  ubus: { proto: 'none',      device: 'tun0' } }),
-	iface('wwan',   { up: true,  gw: '192.168.178.1',
+	iface('wwan',   { up: true,  gw: '192.168.100.1',
 	                  ubus: { proto: 'dhcp',      device: 'phy1-sta0' } })
 ];
 

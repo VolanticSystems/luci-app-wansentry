@@ -11,7 +11,7 @@ two-uplink failover.
 
 Primary scope (v1): **IPv4 failover between exactly two netifd interfaces**.
 Explicit non-goals for v1: load balancing, more than two uplinks,
-per-destination policies, IPv6 (§7.2), automatic DNS remediation (§7.1).
+per-destination policies, IPv6 (since added, §7.2), automatic DNS remediation (§7.1).
 
 ## 2. Verdict: generate mwan3, do not build a daemon
 
@@ -54,7 +54,7 @@ ships no daemon, no route manipulation and no health checking of its own.
 
 The obligation that comes with that verdict: the generator has to be genuinely
 opinionated. A friendlier label on the same six tabs would not solve the
-complaint the forum threads describe. Nine fields, one screen, and mwan3's
+complaint the forum threads describe. Ten fields, one screen, and mwan3's
 Members/Policies/Rules never surfaced at all.
 
 ## 3. Ground truth (verified on hardware, 2026-08-21)
@@ -338,8 +338,8 @@ name and de-duplicated) against `managed` (every mwan3 section except
 `globals`) and hands off entirely, touching nothing, the moment any *foreign*
 section exists.
 
-**Both counts were wrong until 2026-08-25, in the dangerous direction, and an
-adversarial review found it.** `managed` matched only
+**Both counts were wrong until 2026-08-25, in the dangerous direction, and a
+security review found it.** `managed` matched only
 `interface`/`member`/`policy`/`rule`. A section of any other type is classified
 foreign by `audit()`, which makes the generator refuse to write at all -- but it
 was invisible to the reconciler. Measured on hardware against an `/etc/config/mwan3`
@@ -423,8 +423,8 @@ integrity of what an operator is shown rather than a route to privilege.
 **What the audit did NOT find, which is also a result.** No command injection,
 no unquoted expansion reaching a shell, no `eval`, no path traversal, and no
 unauthenticated path. The reconciler parses attacker-influenced config using
-only `grep`, `sed` and arithmetic, and one reviewer said so explicitly. The rpcd
-`file exec` grant was correctly left alone by every reviewer this round.
+only `grep`, `sed` and arithmetic. The rpcd `file exec` grant is scoped as
+intended.
 
 **An empty audit is not permission; an unreadable mwan3 is unknown, not clean.**
 `audit()` classifies what `uci.sections('mwan3')` returns, and that is `[]` both
@@ -436,9 +436,9 @@ and the ownership check cannot see it. The screen has always blocked this
 (`blocked = !mwan3Loaded || foreign.length`, driving `m.readonly`), but that is
 a rendering decision, and until 2026-08-25 `handleSave()` itself consulted only
 `foreign.length`. The promise is now enforced in the save path, where it
-belongs, rather than depending on a variable in another function. Raised by a
-reviewer who was also careful to flag that they could not tell whether the
-button was reachable under `m.readonly`; the fix is defense in depth either way.
+belongs, rather than depending on a variable in another function. Whether the
+button was reachable under `m.readonly` was not established; the fix is defense
+in depth either way.
 
 **Arming is decided by whether a policy is installed, not by whether traffic is
 flowing.** `mwan3_armed()` exists because `/etc/init.d/mwan3 running` reports
@@ -490,19 +490,19 @@ DNS for the entire router, and it is not a decision a failover screen should
 make silently. Instead the screen states the failure mode and shows the exact
 uci commands, so the choice is informed and one copy-paste away.
 
-### 7.2 IPv6: out of scope, and said so
+### 7.2 IPv6: generated with IPv4, not yet failover-tested
 
-IPv6 failover moves on router advertisements and DHCPv6-PD state, not on a
-default-route metric. Clients keep stale addresses for minutes, Windows and
-Android disagree about when to drop them, and mwan3 has several open defects in
-this area. Real-world measurements put v6 failover an order of magnitude slower
-than v4 on the same link.
+Since 1.1.2 an uplink's IPv6 partner (`wan6` beside `wan`) is generated for as
+well, when both uplinks have one, so IPv6 fails over with IPv4. §15 has the
+reasoning. What is written is tested; a failover on a live IPv6 line is not,
+because development had none.
 
-wansentry generates `family 'ipv4'` sections and an IPv4 default rule only. Any
-IPv6 default route keeps using ordinary kernel routing, untouched. Adopting the
-package scaffolding removes mwan3's stock `wan6`/`wanb6` sections and its v6
-default rule, which is the same statement made in config: v6 is not managed
-here.
+Expect it to be slower than IPv4. IPv6 failover moves on router advertisements
+and DHCPv6-PD state, not on a default-route metric. Clients keep stale addresses
+for minutes, and Windows and Android disagree about when to drop them.
+
+Without a partner on both uplinks, IPv6 keeps using ordinary kernel routing,
+untouched. VPN failover is IPv4 only.
 
 ### 7.3 Conntrack on switchover: handled, with a stated limit
 
@@ -559,9 +559,9 @@ next person does not have to rediscover the thread.
     root/usr/share/rpcd/acl.d/…json             ACL
     htdocs/…/view/wansentry/{common,generator,overview}.js
     po/templates/wansentry.pot                  string catalog, GENERATED from source
-    tests/ownership-suite.sh                    29 checks, the ownership rule on hardware
-    tests/hardware-suite.sh                     22 checks, gate/arming/restart/security
-    tests/generator-suite.js                    31 checks, the same rule in the browser
+    tests/ownership-suite.sh                    the ownership rule on hardware
+    tests/hardware-suite.sh                     gate/arming/restart/security
+    tests/generator-suite.js                    the same rule in the browser
     tests/luci-module.js                        loads a real LuCI view module under Node
 
 ACL grants, and why each is needed:
@@ -605,25 +605,10 @@ init right at all. Every grant that remains is scoped exactly to `wansentry`,
    check that the backup interface actually has a gateway, only that mwan3
    reports what it reports. An unplugged backup shows as
    `tracking disabled / paused`, which is accurate but not loud.
-5. ~~**Not tested with a genuinely live second uplink.**~~ **CLOSED
-   2026-08-24.** This entry was written when all hardware testing used a backup
-   that was permanently down, and it went stale the day switchover was actually
-   measured. It is struck through rather than deleted because it was wrong in
-   the most damaging way a document can be: the README's headline credibility
-   claim pointed at a design document that contradicted it, and the first thing
-   a sceptic on a public forum does is follow that link.
-
-   What was actually done: failover was verified twice under load, on two
-   independent uplink types, a wired primary failing over to USB cellular
-   tethering, and the same primary failing over to a second broadband line
-   reached over Wi-Fi. **13-14 s to switch against a 15 s threshold, 31 s to
-   fail back against 30 s**, confirmed with interface byte counters rather than
-   status output, so the traffic demonstrably moved and demonstrably came back.
-   A reconciler defect was found and fixed on the way, see §6.4.
-
-   Surfaced by a reviewer asked to outline a forum announcement, who
-   noticed the two documents disagreed and correctly refused to guess which was
-   current.
+5. **Switchover is verified under load** on two kinds of backup line, USB
+   cellular tethering and a second broadband line reached over Wi-Fi: 13 to 14 s
+   to switch against a 15 s threshold, and 31 s back against 30 s. Interface byte
+   counters confirmed that the traffic moved and came back.
 
 ## 10. Roadmap (queued, post-v1)
 
@@ -633,7 +618,6 @@ init right at all. Every grant that remains is scoped exactly to `wansentry`,
   copy-paste block.
 - A "test failover" button: administratively down the primary, watch the status
   panel switch, bring it back.
-- IPv6 as a second, separately-tracked policy once mwan3's v6 defects settle.
 
 ## 11. Coexisting with policy-based routing and VPNs
 
@@ -685,8 +669,8 @@ and confirmed end to end with real forwarded traffic from a LAN client, using
 the conntrack reply tuple to read back which uplink actually performed the SNAT:
 
 ```
-no exclusion   client inside a pbr policy range  ->  192.168.72.10   plain WAN
-exclusion      same client                       ->  10.48.0.2       the tunnel
+no exclusion   client inside a pbr policy range  ->  192.168.0.10    plain WAN
+exclusion      same client                       ->  10.8.0.2        the tunnel
 ```
 
 **Why this matters more than an ordinary bug.** Nothing breaks. Traffic keeps
@@ -704,7 +688,7 @@ the catch-all:
 
 ```
 config rule 'wansentry_pbr1'
-	option src_ip '192.168.72.128/25'
+	option src_ip '192.168.1.128/25'
 	option use_policy 'default'
 	option family 'ipv4'
 	option wansentry '1'
@@ -853,8 +837,8 @@ Stated plainly so nobody mistakes silence for coverage:
 - OpenVPN 2.4/2.5, or any server that does not negotiate peer-id.
 - pbr with `strict_enforcement '0'`, where a policy whose interface is down
   falls through to the main table instead of refusing.
-- IPv6 throughout. pbr was configured `ipv6_enabled '0'` on the bench, matching
-  the reference router, and this package generates IPv4 policy only.
+- IPv6 together with pbr. pbr was configured `ipv6_enabled '0'` on the bench,
+  matching the reference router.
 - More than one pbr policy set overlapping in ways that produce contradictory
   exclusions.
 
@@ -1226,7 +1210,7 @@ notifications off, none for an interface wansentry does not manage, the daily
 report, and the cron line through add, hour change and removal. Not measured: a
 real SMTP provider (TLS and AUTH paths), and the boot collapse.
 
-## 18. One page, three tabs
+## 18. One page, four tabs
 
 Added in 1.2.1, after looking at 1.2.0 with fresh eyes: it read like a
 laundry list. The cause was mechanical: VPN failover and
@@ -1243,6 +1227,7 @@ and the limitations) sat open at full length below the form.
 **What it is now.** The title and description first, then any banner, then the
 live status (WAN lanes and tunnel lanes side by side, since status is the
 overview of both), then the settings as three tabs: WAN, VPN, Notifications.
+Status became the fourth in 1.2.2 (§19).
 The tabs are `form.Map.tabbed`, LuCI's own mechanism, so they look and behave
 like every other tabbed page. The generated configuration and the limitations
 are folded at the bottom. Field help was cut to one line each; the detail

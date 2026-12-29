@@ -92,7 +92,7 @@ catch-all:
 
 ```
 config rule 'wansentry_pbr1'
-	option src_ip '192.168.72.128/25'
+	option src_ip '192.168.1.128/25'
 	option use_policy 'default'
 	option family 'ipv4'
 	option wansentry '1'
@@ -499,9 +499,10 @@ Stated plainly so silence is not mistaken for coverage.
 - **OpenVPN 2.4 and 2.5**, and any server that does not negotiate `peer-id`.
 - **pbr with `strict_enforcement '0'`**, where a policy whose interface is down
   falls through to the main table instead of refusing.
-- **IPv6 throughout.** wansentry generates IPv4 policy only, and the reference
-  setup ran pbr with `ipv6_enabled '0'`. On a dual-stack network IPv6 traffic is
-  unaffected by a failover and keeps using the failed uplink's route until that
+- **IPv6 together with pbr.** The reference setup ran pbr with
+  `ipv6_enabled '0'`. wansentry moves an uplink's IPv6 along with its IPv4 when
+  both uplinks have it, but no failover has been tested on a live IPv6 line. If
+  only one of them has it, IPv6 keeps using the failed uplink's route until that
   route goes away.
 - **Failing over between two VPNs**, as opposed to failing over the uplink
   underneath one.

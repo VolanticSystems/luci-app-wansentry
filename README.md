@@ -64,7 +64,7 @@ Prefer to build it yourself? See *Building from source* below.
 
 ## Screenshots
 
-The page, taken on the author's own router: a GL-MT6000 running `pbr` with
+The page, taken on my router: a GL-MT6000 running `pbr` with
 three policies and three OpenVPN tunnels to the US. The pbr banner names the
 policies it will protect, then four tabs under one Save & Apply: Status, WAN
 config, VPN config and Notifications. The Status tab shows every uplink and
@@ -276,7 +276,7 @@ namespace clients and per-tunnel packet counters as the oracle:
 | a tunnel's OpenVPN process is killed | instant switch; back on it in ~21 s after procd restarts it |
 | reboot | everything back in under a minute, no intervention |
 
-Repeated on the author's own router, a GL-MT6000 with three tunnels to three
+Repeated on my router, a GL-MT6000 with three tunnels to three
 US sites: each tunnel killed in turn moved the traffic to the next in about
 20 s, with all three dead not one tunnel connection left by a WAN address, and
 restoring them brought the traffic back to the first. The rest of the LAN was
@@ -334,16 +334,16 @@ rather than pretending the problem does not exist.
 
 ## Tests
 
-Three suites, 146 checks, no failures. Nothing reimplements the logic it tests:
+Three suites. Nothing reimplements the logic it tests:
 an earlier suite kept its own copy of the ownership arithmetic and every one of
 those checks passed against a reconciler that was known to be broken, because
 the copy was right when the shipped code was not.
 
-| suite | checks | what it does |
-|---|---|---|
-| `tests/generator-suite.js` | 80 | loads the real browser module under Node and classifies the same configurations the shell suite drives, plus the pbr exclusion logic. Needs no router; runs on every push. |
-| `tests/ownership-suite.sh` | 29 | drives the installed init script on a sandbox router, with configurations chosen because the two halves of the ownership rule *could* read them differently. |
-| `tests/hardware-suite.sh` | 37 | the ownership gate, arming, reconciler restart discipline, the security cases, pbr coexistence and the switchover hooks. |
+| suite | what it does |
+|---|---|
+| `tests/generator-suite.js` | loads the real browser module under Node and classifies the same configurations the shell suite drives, plus the pbr exclusion logic. Needs no router; runs on every push. |
+| `tests/ownership-suite.sh` | drives the installed init script on a sandbox router, with configurations chosen because the two halves of the ownership rule *could* read them differently. |
+| `tests/hardware-suite.sh` | the ownership gate, arming, reconciler restart discipline, the security cases, pbr coexistence and the switchover hooks. |
 
 Every check names, in a comment written before the assertion, the smallest edit
 to the *product* that turns it red. That is not a house style: running those
