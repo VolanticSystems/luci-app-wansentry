@@ -53,8 +53,11 @@ to measure your own router rather than trust the numbers in it.
 One file, every device. The package is `noarch`, and the same `.apk` is
 verified installing on both aarch64 and arm_cortex-a15 hardware.
 
-    wget -O luci-app-wansentry-1.2.3-r1.apk https://github.com/VolanticSystems/luci-app-wansentry/releases/download/v1.2.3/luci-app-wansentry-1.2.3-r1.apk
-    apk add --allow-untrusted ./luci-app-wansentry-1.2.3-r1.apk
+    wget -O luci-app-wansentry.apk https://github.com/VolanticSystems/luci-app-wansentry/releases/latest/download/luci-app-wansentry.apk
+    apk add --allow-untrusted ./luci-app-wansentry.apk
+
+The link always gives the newest release. Run the same two lines to upgrade;
+your settings are kept.
 
 Needs OpenWrt 25.12 or newer and `mwan3`. Both uplinks must already exist as
 working network interfaces. `--allow-untrusted` is required because this is not
